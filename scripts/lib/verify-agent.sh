@@ -72,10 +72,8 @@ _agent_global_json_version() {
   sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' "$_AGENT_DIR/global.json" | head -n 1
 }
 
-# _agent_check_sdk: the SDK that agent/global.json resolves must be the pinned
-# version or a later patch in the same feature band (rollForward latestPatch).
 _agent_check_sdk() {
-  local pinned actual p_major p_minor p_patch a_major a_minor a_patch
+  local pinned actual
   pinned="$(_agent_global_json_version)"
   if [[ ! "$pinned" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     fail "cannot read sdk.version from agent/global.json"
@@ -83,15 +81,12 @@ _agent_check_sdk() {
   fi
   if ! actual="$(_agent_dotnet --version 2>&1)"; then
     printf '%s\n' "$actual" >&2
-    fail "no installed SDK satisfies agent/global.json ($pinned or a later $((${pinned##*.} / 100))xx patch); $_AGENT_SDK_HINT"
+    fail "the .NET SDK $pinned that agent/global.json pins is not installed on Windows"
     return "$MASHKIF_EXIT_ENV"
   fi
   actual="${actual//$'\r'/}"
-  IFS=. read -r p_major p_minor p_patch <<<"$pinned"
-  IFS=. read -r a_major a_minor a_patch <<<"${actual%%-*}"
-  if [[ "$a_major" != "$p_major" || "$a_minor" != "$p_minor" ]] ||
-    ((a_patch / 100 != p_patch / 100 || a_patch < p_patch)); then
-    fail "dotnet --version is $actual, but agent/global.json needs $pinned or a later patch in the same feature band; $_AGENT_SDK_HINT"
+  if [[ "$actual" != "$pinned" ]]; then
+    fail "dotnet --version is $actual, but agent/global.json pins $pinned"
     return "$MASHKIF_EXIT_ENV"
   fi
   log "  SDK $actual ($_AGENT_HOST: $_AGENT_DOTNET)"
