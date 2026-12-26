@@ -220,7 +220,6 @@ read_state() {
   done
 }
 
-# remove_worktree: removes the disposable worktree recorded in the session.
 remove_worktree() {
   local root
   [[ -n "$S_WORKTREE" ]] || return 0
@@ -232,10 +231,8 @@ remove_worktree() {
       return "$MASHKIF_EXIT_REFUSED"
       ;;
   esac
-  if [[ -e "$S_WORKTREE" ]]; then
-    git -C "$MAIN" worktree remove --force "$S_WORKTREE" 2>/dev/null || rm -rf -- "$S_WORKTREE"
-  fi
-  git -C "$MAIN" worktree prune
+  rm -rf -- "$S_WORKTREE"
+  git -C "$MAIN" worktree remove --force "$S_WORKTREE" 2>/dev/null || true
   if [[ -e "$S_WORKTREE" ]]; then
     fail "could not remove $S_WORKTREE"
     return "$MASHKIF_EXIT_FAILED"

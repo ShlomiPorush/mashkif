@@ -446,13 +446,12 @@ release_wait_children() {
 }
 
 release_cleanup_worktree() {
-  if [[ -n "$REL_WORKTREE" && -e "$REL_WORKTREE" ]]; then
-    rgit worktree remove --force "$REL_WORKTREE" >/dev/null 2>&1 ||
-      log "note: could not remove the build worktree $REL_WORKTREE (git worktree remove --force)"
-  fi
-  rgit worktree prune >/dev/null 2>&1 || true
   if [[ -n "$REL_RUN_DIR" && -d "$REL_RUN_DIR" ]]; then
     rm -rf -- "$REL_RUN_DIR"
+  fi
+  if [[ -n "$REL_WORKTREE" ]]; then
+    rgit worktree remove --force "$REL_WORKTREE" >/dev/null 2>&1 ||
+      log "note: could not remove the build worktree $REL_WORKTREE (git worktree remove --force)"
   fi
 }
 
