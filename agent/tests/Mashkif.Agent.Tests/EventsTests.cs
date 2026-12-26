@@ -474,12 +474,11 @@ public sealed class EventsTests : IDisposable
         Assert.Equal(1, await HeartbeatsAfterAsync(TimeSpan.FromSeconds(3))); // the pause ended by itself
         Assert.False(engine.IsQuiescing);
 
-        // The next pair, with the resume handler running first: the resume lets a heartbeat
-        // run at once, and the stale sleep after it may be written (accepted, P25).
         await _f.AdvanceAsync(TimeSpan.FromSeconds(55));
         var before = _f.Handler.Heartbeats.Count;
+        var syncBefore = engine.State.LastSync;
         engine.Resume();
-        await Eventually.TrueAsync(() => _f.Handler.Heartbeats.Count > before, "a heartbeat at once after the resume");
+        await Eventually.TrueAsync(() => _f.Handler.Heartbeats.Count > before && engine.State.LastSync != syncBefore, "a heartbeat answered at once after the resume");
         await _f.AdvanceAsync(TimeSpan.FromSeconds(58));
         await engine.SuspendAsync();
         Assert.True(engine.IsQuiescing);
