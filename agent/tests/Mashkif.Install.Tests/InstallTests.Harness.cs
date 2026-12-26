@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using WixToolset.Dtf.WindowsInstaller;
 using RunResult = Mashkif.Install.Tests.CleanupLogic.RunResult;
 
@@ -46,6 +48,36 @@ public sealed partial class InstallTests
         File.AppendAllText(
             Path.Combine(TestRoot, "install-commands.log"),
             $"{DateTime.UtcNow.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)} {message}{Environment.NewLine}");
+
+    private const string RecentRestartServiceAndDiskEvents =
+        "*[System[(EventID=41 or EventID=1074 or EventID=6006 or EventID=6008 or EventID=7031 or EventID=7034 or EventID=51 or EventID=153 or EventID=157) and TimeCreated[timediff(@SystemTime) <= 600000]]]";
+
+    private static void AnnounceFailure(RunResult result, string[] arguments)
+    {
+        if (result.Succeeded)
+        {
+            return;
+        }
+
+        Announce($"Windows is shutting down: {GetSystemMetrics(ShuttingDownMetric) != 0}");
+        var log = arguments.SkipWhile(a => a is not ("/l*v" or "/log")).Skip(1).FirstOrDefault();
+        if (File.Exists(log))
+        {
+            var lines = ReadAll(log).Split('\n', StringSplitOptions.TrimEntries).Where(line => FailureOrRestartLine().IsMatch(line)).TakeLast(40);
+            Announce($"{Path.GetFileName(log)}:{Environment.NewLine}{string.Join(Environment.NewLine, lines)}");
+        }
+
+        var events = RunToEnd("wevtutil.exe", ["qe", "System", "/c:20", "/rd:true", "/f:text", $"/q:{RecentRestartServiceAndDiskEvents}"]);
+        Announce($"restart, service, and disk events of the last 10 minutes:{Environment.NewLine}{events.Output}");
+    }
+
+    private const int ShuttingDownMetric = 0x2000;
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetSystemMetrics(int index);
+
+    [GeneratedRegex("error|fail|note: 1:|return value 3|returning [1-9]|shut ?down|reboot|restart", RegexOptions.IgnoreCase)]
+    private static partial Regex FailureOrRestartLine();
 
     private static RunResult RunToEnd(string file, string[] arguments)
     {
@@ -107,6 +139,7 @@ public sealed partial class InstallTests
     {
         arguments = CleanupLogic.MsiexecArguments(arguments);
         var result = TryRun("msiexec.exe", arguments);
+        AnnounceFailure(result, arguments);
         Assert.True(result.Succeeded, $"msiexec {string.Join(' ', arguments)} exited with {result.ExitCode}: {result.Output}");
     }
 
@@ -114,6 +147,7 @@ public sealed partial class InstallTests
     private static void Exe(string exe, params string[] arguments)
     {
         var result = TryRun(exe, arguments);
+        AnnounceFailure(result, arguments);
         Assert.True(result.Succeeded, $"{Path.GetFileName(exe)} {string.Join(' ', arguments)} exited with {result.ExitCode}: {result.Output}{Environment.NewLine}{State()}");
     }
 
