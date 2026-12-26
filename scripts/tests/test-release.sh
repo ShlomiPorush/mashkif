@@ -1926,6 +1926,24 @@ case_interrupt_waits_for_child() {
   expect "build worktree removed after the interrupt" one_worktree a
 }
 
+case_other_worktree_kept() {
+  world other-worktree merged
+  local pid registrations="$W/a/.git/worktrees"
+  g a worktree add -q --detach "$W/windows-worktree" HEAD
+  echo 'C:/Users/test/windows-worktree/.git' >"$registrations/windows-worktree/gitdir"
+  spawn_release a folder-deleted SHIM_BUILD_BARRIER="$W/barrier" -- server publish --version 1.0.0
+  pid=$LAST_PID
+  expect "deleted folder: the build started" wait_file "$W/barrier/build.ready"
+  rm -rf -- "$W"/tmp/release/*/src
+  : >"$W/barrier/go"
+  wait_exit "$pid" || true
+  expect "deleted folder: the build failed" test "$RC" -ne 0
+  expect_eq "deleted folder: only the other worktree is registered" windows-worktree "$(ls "$registrations")"
+  run_release a folder-present -- server publish --resume 1.0.0
+  expect_rc_zero "folder present: resume publishes"
+  expect_eq "folder present: only the other worktree is registered" windows-worktree "$(ls "$registrations")"
+}
+
 case_failed_lease_release() {
   world release-fail merged
   publish a release-fail SHIM_FAULTS=release-fail
@@ -2216,6 +2234,7 @@ ALL_CASES=(
   case_lost_lease_origin_down
   case_crash_holding_lease
   case_interrupt_waits_for_child
+  case_other_worktree_kept
   case_failed_lease_release
   case_publish_failures
   case_resume_mismatched_artifact
