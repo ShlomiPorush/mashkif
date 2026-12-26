@@ -1933,7 +1933,7 @@ case_other_worktree_kept() {
   echo 'C:/Users/test/windows-worktree/.git' >"$registrations/windows-worktree/gitdir"
   spawn_release a folder-deleted SHIM_BUILD_BARRIER="$W/barrier" -- server publish --version 1.0.0
   pid=$LAST_PID
-  wait_file "$W/barrier/build.ready" || true
+  expect "deleted folder: the build started" wait_file "$W/barrier/build.ready"
   rm -rf -- "$W"/tmp/release/*/src
   : >"$W/barrier/go"
   wait_exit "$pid" || true
