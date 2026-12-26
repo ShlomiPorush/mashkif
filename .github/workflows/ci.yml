@@ -144,6 +144,10 @@ jobs:
     env:
       DOTNET_NOLOGO: "1"
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      # The time limit of all "Verify agent" steps together. Each step lowers
+      # it by the time that has passed. It is below the job timeout, so a hang
+      # ends its step and the diagnostics upload still runs.
+      MASHKIF_AGENT_MINUTES_LEFT: "35"
     defaults:
       run:
         # Git Bash on the Windows runner.
@@ -157,10 +161,38 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: agent/global.json
-      # Normally about 9 minutes. The step timeout is below the job timeout,
-      # so a hang ends this step and the diagnostics upload still runs.
-      - name: Verify agent
-        timeout-minutes: 35
+      # Normally about 9 minutes together. One step for each phase of
+      # scripts/lib/verify-agent.sh: when the runner is lost, GitHub keeps no
+      # log, but it keeps the step times.
+      - name: "Verify agent: build"
+        timeout-minutes: ${{ fromJSON(env.MASHKIF_AGENT_MINUTES_LEFT) }}
+        env:
+          MASHKIF_AGENT_PHASE: prepare
+        run: bash scripts/verify.sh --area agent
+      - name: "Verify agent: MSI"
+        timeout-minutes: ${{ fromJSON(env.MASHKIF_AGENT_MINUTES_LEFT) }}
+        env:
+          MASHKIF_AGENT_PHASE: msi
+        run: bash scripts/verify.sh --area agent
+      - name: "Verify agent: EXE"
+        timeout-minutes: ${{ fromJSON(env.MASHKIF_AGENT_MINUTES_LEFT) }}
+        env:
+          MASHKIF_AGENT_PHASE: exe
+        run: bash scripts/verify.sh --area agent
+      - name: "Verify agent: unit tests"
+        timeout-minutes: ${{ fromJSON(env.MASHKIF_AGENT_MINUTES_LEFT) }}
+        env:
+          MASHKIF_AGENT_PHASE: unit_tests
+        run: bash scripts/verify.sh --area agent
+      - name: "Verify agent: upgrade installers"
+        timeout-minutes: ${{ fromJSON(env.MASHKIF_AGENT_MINUTES_LEFT) }}
+        env:
+          MASHKIF_AGENT_PHASE: upgrade_installers
+        run: bash scripts/verify.sh --area agent
+      - name: "Verify agent: install tests"
+        timeout-minutes: ${{ fromJSON(env.MASHKIF_AGENT_MINUTES_LEFT) }}
+        env:
+          MASHKIF_AGENT_PHASE: install_tests
         run: bash scripts/verify.sh --area agent
       # Only after a failure: the TRX reports, hang dumps with their lists of
       # running tests, and the installer and test logs that

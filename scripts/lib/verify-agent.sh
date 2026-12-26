@@ -31,8 +31,13 @@
 
 _AGENT_DIR="$MASHKIF_ROOT/agent"
 _AGENT_SDK_HINT="install the .NET 10 SDK"
-# Not in Mashkif.Agent.slnx: it changes the machine (see _agent_install_tests).
 _AGENT_INSTALL_TESTS="tests/Mashkif.Install.Tests/Mashkif.Install.Tests.csproj"
+_AGENT_PHASES=(prepare msi exe unit_tests upgrade_installers install_tests)
+_AGENT_PASSED_PHASES="passed-phases.txt"
+# The unit tests take seconds. The install test limit is longer than one process
+# run (RunTimeout, 10 minutes), so a slow installer fails with its own message first.
+_AGENT_UNIT_TEST_HANG_TIMEOUT=5m
+_AGENT_INSTALL_TEST_HANG_TIMEOUT=15m
 
 # _agent_select_dotnet: sets _AGENT_DOTNET and _AGENT_HOST (wsl or gitbash).
 _agent_select_dotnet() {
@@ -116,26 +121,78 @@ verify_agent() {
     return "$MASHKIF_EXIT_ENV"
   fi
 
-  # Quiet, reproducible SDK runs that leave no build servers behind.
   export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 MSBUILDDISABLENODEREUSE=1
-  # Tests write their temporary files here instead of the system temporary folder.
+  _agent_check_sdk || return
+
+  local -a phases=("${_AGENT_PHASES[@]}")
   local scratch
-  scratch="$(mashkif_mktemp agent-tests)" || return "$MASHKIF_EXIT_ENV"
+  if [[ -n "${MASHKIF_AGENT_PHASE:-}" ]]; then
+    _agent_check_phase || return
+    phases=("$MASHKIF_AGENT_PHASE")
+  fi
+  if [[ "${phases[0]}" == "${_AGENT_PHASES[0]}" ]]; then
+    scratch="$(mashkif_mktemp agent-tests)" || return "$MASHKIF_EXIT_ENV"
+  else
+    scratch="$MASHKIF_AGENT_SCRATCH"
+  fi
+
   MASHKIF_TEST_TMP="$(_agent_windows_path "$scratch")"
-  export MASHKIF_TEST_TMP
+  MASHKIF_TEST_BUNDLE_BA="$MASHKIF_TEST_TMP\\bundle-ba"
+  export MASHKIF_TEST_TMP MASHKIF_TEST_BUNDLE_BA
   if [[ "$_AGENT_HOST" == wsl ]]; then
-    # Environment variables reach Windows processes only through WSLENV.
     export WSLENV="${WSLENV:+$WSLENV:}DOTNET_CLI_TELEMETRY_OPTOUT:DOTNET_NOLOGO:DOTNET_SKIP_FIRST_TIME_EXPERIENCE:MSBUILDDISABLENODEREUSE:MASHKIF_TEST_TMP:MASHKIF_TEST_BUNDLE_BA"
   fi
 
-  local rc=0
-  _agent_run_checks "$scratch" || rc=$?
+  local rc=0 phase
+  for phase in "${phases[@]}"; do
+    "_agent_phase_$phase" "$scratch" || rc=$?
+    ((rc == 0)) || break
+    printf '%s\n' "$phase" >>"$scratch/$_AGENT_PASSED_PHASES"
+  done
+
   if ((rc != 0)) && [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     log "  kept $scratch for the diagnostics upload"
+  elif ((rc == 0)) && [[ "$phase" != "${_AGENT_PHASES[-1]}" ]]; then
+    _agent_hand_over "$scratch"
   else
     rm -rf -- "$scratch"
   fi
   return "$rc"
+}
+
+_agent_check_phase() {
+  local phase expected="" passed=""
+  if [[ -z "${GITHUB_ENV:-}" || -z "${MASHKIF_AGENT_MINUTES_LEFT:-}" ]]; then
+    fail "MASHKIF_AGENT_PHASE is only for the agent job in .github/workflows/ci.yml"
+    return "$MASHKIF_EXIT_ENV"
+  fi
+  for phase in "${_AGENT_PHASES[@]}"; do
+    [[ "$phase" == "$MASHKIF_AGENT_PHASE" ]] && break
+    expected+="$phase "
+  done
+  if [[ "$phase" != "$MASHKIF_AGENT_PHASE" ]]; then
+    fail "unknown agent phase: $MASHKIF_AGENT_PHASE (phases: ${_AGENT_PHASES[*]})"
+    return "$MASHKIF_EXIT_ENV"
+  fi
+  if [[ -n "$expected" && -f "${MASHKIF_AGENT_SCRATCH:-}/$_AGENT_PASSED_PHASES" ]]; then
+    passed="$(tr '\n' ' ' <"$MASHKIF_AGENT_SCRATCH/$_AGENT_PASSED_PHASES")"
+  fi
+  if [[ "$passed" != "$expected" ]]; then
+    fail "agent phase $MASHKIF_AGENT_PHASE needs these phases first: $expected(passed: ${passed:-none})"
+    return "$MASHKIF_EXIT_ENV"
+  fi
+}
+
+_agent_hand_over() {
+  local scratch="$1" deadline minutes
+  deadline="${MASHKIF_AGENT_DEADLINE:-$((EPOCHSECONDS - SECONDS + MASHKIF_AGENT_MINUTES_LEFT * 60))}"
+  minutes=$(((deadline - EPOCHSECONDS) / 60))
+  ((minutes >= 1)) || minutes=1
+  {
+    printf 'MASHKIF_AGENT_SCRATCH=%s\n' "$scratch"
+    printf 'MASHKIF_AGENT_DEADLINE=%s\n' "$deadline"
+    printf 'MASHKIF_AGENT_MINUTES_LEFT=%s\n' "$minutes"
+  } >>"$GITHUB_ENV"
 }
 
 # _agent_test_diagnostics <scratch> <step> <hang timeout>: prints the test
@@ -209,18 +266,16 @@ _agent_build_bundle() {
   fi
 }
 
-_agent_run_checks() {
-  local scratch="$1"
-  _agent_check_sdk || return
+_agent_msi_path() {
+  printf '%s\n' "$_AGENT_DIR/artifacts/msi/Mashkif-$(_agent_version)-x64.msi"
+}
 
-  local version msi
-  version="$(_agent_version)"
-  if [[ -z "$version" ]]; then
+_agent_phase_prepare() {
+  if [[ -z "$(_agent_version)" ]]; then
     fail "cannot read <Version> from agent/Directory.Build.props"
     return "$MASHKIF_EXIT_FAILED"
   fi
-  msi="$_AGENT_DIR/artifacts/msi/Mashkif-$version-x64.msi"
-  rm -f -- "$msi"
+  rm -f -- "$(_agent_msi_path)"
 
   _agent_step "restore (locked)" restore Mashkif.Agent.slnx --locked-mode || return
   _agent_step "restore installer (locked)" restore installer/Mashkif.Installer.wixproj --locked-mode || return
@@ -230,46 +285,53 @@ _agent_run_checks() {
   _agent_step "format" format Mashkif.Agent.slnx --verify-no-changes --no-restore --verbosity minimal || return
   _agent_step "format install tests" format "$_AGENT_INSTALL_TESTS" --verify-no-changes --no-restore --verbosity minimal || return
   _agent_step "build" build Mashkif.Agent.slnx -c Release --no-restore -warnaserror --disable-build-servers || return
-  _agent_step "build install tests" build "$_AGENT_INSTALL_TESTS" -c Release --no-restore -warnaserror --disable-build-servers || return
-  # The MSI comes before the tests: Mashkif.Installer.Tests reads its tables.
-  _agent_step "msi" build installer/Mashkif.Installer.wixproj -c Release --no-restore -warnaserror --disable-build-servers || return
+  _agent_step "build install tests" build "$_AGENT_INSTALL_TESTS" -c Release --no-restore -warnaserror --disable-build-servers
+}
 
+_agent_phase_msi() {
+  local msi
+  msi="$(_agent_msi_path)"
+  _agent_step "msi" build installer/Mashkif.Installer.wixproj -c Release --no-restore -warnaserror --disable-build-servers || return
   if [[ ! -s "$msi" ]]; then
     fail "the MSI build did not produce ${msi#"$MASHKIF_ROOT"/}"
     return "$MASHKIF_EXIT_FAILED"
   fi
   log "  MSI   ${msi#"$MASHKIF_ROOT"/} ($(wc -c <"$msi") bytes)"
-  _agent_check_msi_compile_items || return
-
-  # The EXE comes before the tests too: Mashkif.Installer.Tests reads its manifest.
-  _agent_build_bundle "exe" "$_AGENT_DIR/artifacts" "$scratch/bundle-ba" || return
-  MASHKIF_TEST_BUNDLE_BA="$(_agent_windows_path "$scratch/bundle-ba")"
-  export MASHKIF_TEST_BUNDLE_BA
-
-  # The unit tests take seconds; 5 minutes without a finished test is a hang.
-  local diagnostics
-  mapfile -t diagnostics < <(_agent_test_diagnostics "$scratch" unit 5m)
-  _agent_step "test" test --solution Mashkif.Agent.slnx -c Release --no-build "${diagnostics[@]}" || return
-  _agent_install_tests "$msi" "$scratch"
+  _agent_check_msi_compile_items
 }
 
-# _agent_install_tests <msi> <scratch>: installs, repairs, upgrades, and
-# uninstalls the real MSI and EXE, and mixes them. Only on a GitHub-hosted
-# runner, a disposable VM; never on a developer machine. The test assembly
-# enforces the same rule and a full preflight itself (InstallSafetyGate); the
-# check here only reports early.
-_agent_install_tests() {
-  local msi="$1" scratch="$2" upgrade_root upgrade_msi exe he_msi
-  if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+_agent_phase_exe() {
+  _agent_build_bundle "exe" "$_AGENT_DIR/artifacts" "$1/bundle-ba"
+}
+
+_agent_phase_unit_tests() {
+  local -a diagnostics
+  mapfile -t diagnostics < <(_agent_test_diagnostics "$1" unit "$_AGENT_UNIT_TEST_HANG_TIMEOUT")
+  _agent_step "test" test --solution Mashkif.Agent.slnx -c Release --no-build "${diagnostics[@]}"
+}
+
+_agent_may_install() {
+  [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+}
+
+_agent_phase_upgrade_installers() {
+  local scratch="$1" msi exe he_msi upgrade_root program_data
+  if ! _agent_may_install; then
     log "  install tests: not run (GitHub-hosted runner only)"
     return 0
   fi
+  program_data="${ProgramData:-}"
+  if [[ -z "$program_data" ]]; then
+    fail "the ProgramData variable is not set; install tests refused"
+    return "$MASHKIF_EXIT_ENV"
+  fi
   if sc.exe query Mashkif >/dev/null 2>&1 || reg.exe query 'HKLM\SOFTWARE\Mashkif' >/dev/null 2>&1 ||
-    [[ -e "$(cygpath -u "$PROGRAMDATA")/Mashkif" ]]; then
+    [[ -e "$(cygpath -u "$program_data")/Mashkif" ]]; then
     fail "the runner already has a Mashkif service, registry key, or %ProgramData%\Mashkif; install tests refused"
     return "$MASHKIF_EXIT_ENV"
   fi
 
+  msi="$(_agent_msi_path)"
   exe="$_AGENT_DIR/artifacts/exe/Mashkif-$(_agent_version)-x64.exe"
   he_msi="${msi%.msi}-he-IL.msi"
   if [[ ! -s "$exe" || ! -s "$he_msi" ]]; then
@@ -277,43 +339,42 @@ _agent_install_tests() {
     return "$MASHKIF_EXIT_FAILED"
   fi
 
-  # A second MSI and EXE with a higher version, for the upgrades. Test
-  # artifacts only.
-  upgrade_root="$(mashkif_mktemp agent-upgrade)" || return "$MASHKIF_EXIT_ENV"
-  upgrade_msi="$upgrade_root/msi/Mashkif-0.1.1-x64.msi"
-  local rc=0
+  upgrade_root="$scratch/upgrade"
   _agent_step "upgrade msi (0.1.1)" build installer/Mashkif.Installer.wixproj -c Release --no-restore --no-incremental -warnaserror \
-    --disable-build-servers -p:Version=0.1.1 "-p:ArtifactsRoot=$(_agent_windows_path "$upgrade_root")\\" || rc=$?
-  if ((rc == 0)) && [[ ! -s "$upgrade_msi" ]]; then
-    fail "the upgrade MSI build did not produce $upgrade_msi"
-    rc="$MASHKIF_EXIT_FAILED"
+    --disable-build-servers -p:Version=0.1.1 "-p:ArtifactsRoot=$(_agent_windows_path "$upgrade_root")\\" || return
+  if [[ ! -s "$upgrade_root/msi/Mashkif-0.1.1-x64.msi" ]]; then
+    fail "the upgrade MSI build did not produce $upgrade_root/msi/Mashkif-0.1.1-x64.msi"
+    return "$MASHKIF_EXIT_FAILED"
   fi
-  if ((rc == 0)); then
-    _agent_build_bundle "upgrade exe (0.1.1)" "$upgrade_root" "$scratch/upgrade-bundle-ba" -p:Version=0.1.1 || rc=$?
-  fi
+  _agent_build_bundle "upgrade exe (0.1.1)" "$upgrade_root" "$scratch/upgrade-bundle-ba" -p:Version=0.1.1
+}
 
-  if ((rc == 0)); then
-    MASHKIF_INSTALL_TEST_MSI="$(_agent_windows_path "$msi")"
-    MASHKIF_INSTALL_TEST_HE_MSI="$(_agent_windows_path "$he_msi")"
-    MASHKIF_INSTALL_TEST_UPGRADE_MSI="$(_agent_windows_path "$upgrade_msi")"
-    MASHKIF_INSTALL_TEST_EXE="$(_agent_windows_path "$exe")"
-    MASHKIF_INSTALL_TEST_UPGRADE_EXE="$(_agent_windows_path "$upgrade_root/exe/Mashkif-0.1.1-x64.exe")"
-    MASHKIF_TEST_UPGRADE_BUNDLE_BA="$(_agent_windows_path "$scratch/upgrade-bundle-ba")"
-    export MASHKIF_INSTALL_TEST_MSI MASHKIF_INSTALL_TEST_HE_MSI MASHKIF_INSTALL_TEST_UPGRADE_MSI \
-      MASHKIF_INSTALL_TEST_EXE MASHKIF_INSTALL_TEST_UPGRADE_EXE MASHKIF_TEST_UPGRADE_BUNDLE_BA
-    # Longer than one process run (RunTimeout, 10 minutes), so a slow
-    # installer fails with its own message first.
-    local diagnostics
-    mapfile -t diagnostics < <(_agent_test_diagnostics "$scratch" install 15m)
-    _agent_step "install tests" test --project "$_AGENT_INSTALL_TESTS" -c Release --no-build "${diagnostics[@]}" || rc=$?
-  fi
-  # Sizes the install tests measured (the Package Cache), for the record.
+_agent_phase_install_tests() {
+  _agent_may_install || return 0
+  local scratch="$1" rc=0 msi line commands follower
+  local -a diagnostics
+  msi="$(_agent_msi_path)"
+  MASHKIF_INSTALL_TEST_MSI="$(_agent_windows_path "$msi")"
+  MASHKIF_INSTALL_TEST_HE_MSI="$(_agent_windows_path "${msi%.msi}-he-IL.msi")"
+  MASHKIF_INSTALL_TEST_UPGRADE_MSI="$(_agent_windows_path "$scratch/upgrade/msi/Mashkif-0.1.1-x64.msi")"
+  MASHKIF_INSTALL_TEST_EXE="$(_agent_windows_path "$_AGENT_DIR/artifacts/exe/Mashkif-$(_agent_version)-x64.exe")"
+  MASHKIF_INSTALL_TEST_UPGRADE_EXE="$(_agent_windows_path "$scratch/upgrade/exe/Mashkif-0.1.1-x64.exe")"
+  MASHKIF_TEST_UPGRADE_BUNDLE_BA="$(_agent_windows_path "$scratch/upgrade-bundle-ba")"
+  export MASHKIF_INSTALL_TEST_MSI MASHKIF_INSTALL_TEST_HE_MSI MASHKIF_INSTALL_TEST_UPGRADE_MSI \
+    MASHKIF_INSTALL_TEST_EXE MASHKIF_INSTALL_TEST_UPGRADE_EXE MASHKIF_TEST_UPGRADE_BUNDLE_BA
+  mapfile -t diagnostics < <(_agent_test_diagnostics "$scratch" install "$_AGENT_INSTALL_TEST_HANG_TIMEOUT")
+  commands="$scratch/install-commands.log"
+  : >"$commands"
+  tail --pid="$$" -n +1 -s 0.2 -F "$commands" >&2 &
+  follower=$!
+  _agent_step "install tests" test --project "$_AGENT_INSTALL_TESTS" -c Release --no-build "${diagnostics[@]}" || rc=$?
+  sleep 1
+  kill "$follower" 2>/dev/null || true
+  wait "$follower" 2>/dev/null || true
   if [[ -s "$scratch/measurements.txt" ]]; then
-    local line
     while IFS= read -r line; do
       log "  measured: $line"
     done < <(tr -d '\r' <"$scratch/measurements.txt")
   fi
-  rm -rf -- "$upgrade_root"
   return "$rc"
 }
