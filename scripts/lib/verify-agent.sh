@@ -121,7 +121,6 @@ verify_agent() {
     return "$MASHKIF_EXIT_ENV"
   fi
 
-  # Quiet, reproducible SDK runs that leave no build servers behind.
   export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 MSBUILDDISABLENODEREUSE=1
   _agent_check_sdk || return
 
@@ -141,7 +140,6 @@ verify_agent() {
   MASHKIF_TEST_BUNDLE_BA="$MASHKIF_TEST_TMP\\bundle-ba"
   export MASHKIF_TEST_TMP MASHKIF_TEST_BUNDLE_BA
   if [[ "$_AGENT_HOST" == wsl ]]; then
-    # Environment variables reach Windows processes only through WSLENV.
     export WSLENV="${WSLENV:+$WSLENV:}DOTNET_CLI_TELEMETRY_OPTOUT:DOTNET_NOLOGO:DOTNET_SKIP_FIRST_TIME_EXPERIENCE:MSBUILDDISABLENODEREUSE:MASHKIF_TEST_TMP:MASHKIF_TEST_BUNDLE_BA"
   fi
 

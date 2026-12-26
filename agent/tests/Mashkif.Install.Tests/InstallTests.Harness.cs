@@ -37,7 +37,10 @@ public sealed partial class InstallTests
     {
         var command = string.Join(' ', [Path.GetFileName(file), .. arguments.Where(IsSwitchOrExistingFile)]);
         Announce($"start {command}");
-        var result = RunToEnd(file, arguments);
+        var earlierRunTimedOut = s_timedOut;
+        s_timedOut = true;
+        var result = RunToEnd(file, arguments, RunTimeout);
+        s_timedOut = earlierRunTimedOut || result.TimedOut;
         Announce($"end   {command}: {(result.TimedOut ? "timed out" : $"exit code {result.ExitCode}")}");
         return result;
     }
@@ -67,9 +70,11 @@ public sealed partial class InstallTests
             Announce($"{Path.GetFileName(log)}:{Environment.NewLine}{string.Join(Environment.NewLine, lines)}");
         }
 
-        var events = RunToEnd("wevtutil.exe", ["qe", "System", "/c:20", "/rd:true", "/f:text", $"/q:{RecentRestartServiceAndDiskEvents}"]);
+        var events = RunToEnd("wevtutil.exe", ["qe", "System", "/c:20", "/rd:true", "/f:text", $"/q:{RecentRestartServiceAndDiskEvents}"], EventQueryTimeout);
         Announce($"restart, service, and disk events of the last 10 minutes:{Environment.NewLine}{events.Output}");
     }
+
+    private static readonly TimeSpan EventQueryTimeout = TimeSpan.FromSeconds(10);
 
     private const int ShuttingDownMetric = 0x2000;
 
@@ -79,7 +84,7 @@ public sealed partial class InstallTests
     [GeneratedRegex("error|fail|note: 1:|return value 3|returning [1-9]|shut ?down|reboot|restart", RegexOptions.IgnoreCase)]
     private static partial Regex FailureOrRestartLine();
 
-    private static RunResult RunToEnd(string file, string[] arguments)
+    private static RunResult RunToEnd(string file, string[] arguments, TimeSpan timeout)
     {
         Process process;
         try
@@ -101,9 +106,8 @@ public sealed partial class InstallTests
         {
             var output = process.StandardOutput.ReadToEndAsync();
             var error = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(RunTimeout))
+            if (!process.WaitForExit(timeout))
             {
-                s_timedOut = true;
                 try
                 {
                     process.Kill(entireProcessTree: true);
@@ -112,14 +116,13 @@ public sealed partial class InstallTests
                 {
                 }
 
-                return new RunResult(-1, $"timed out after {RunTimeout.TotalMinutes} minutes", TimedOut: true);
+                return new RunResult(-1, $"timed out after {timeout.TotalMinutes:0.##} minutes", TimedOut: true);
             }
 
             // A child process that inherited the output handles keeps them
             // open after this process exited; never wait for it without a bound.
             if (!Task.WaitAll([output, error], OutputTimeout))
             {
-                s_timedOut = true;
                 return new RunResult(-1, $"exited with {process.ExitCode}, but a child process kept its output open for {OutputTimeout.TotalMinutes} minute", TimedOut: true);
             }
 
@@ -134,7 +137,6 @@ public sealed partial class InstallTests
         return result.Output;
     }
 
-    /// <summary>Runs msiexec with /norestart (CleanupLogic.MsiexecArguments) and asserts success.</summary>
     private static void Msiexec(params string[] arguments)
     {
         arguments = CleanupLogic.MsiexecArguments(arguments);
@@ -143,7 +145,6 @@ public sealed partial class InstallTests
         Assert.True(result.Succeeded, $"msiexec {string.Join(' ', arguments)} exited with {result.ExitCode}: {result.Output}");
     }
 
-    /// <summary>Runs the EXE installer and asserts success.</summary>
     private static void Exe(string exe, params string[] arguments)
     {
         var result = TryRun(exe, arguments);
@@ -163,10 +164,6 @@ public sealed partial class InstallTests
         return TryRun(command.Value.File, command.Value.Arguments);
     }
 
-    /// <summary>
-    /// Runs one test body, then the cleanup, even when the body failed. A
-    /// failure of the body stays the primary error (CleanupLogic.Outcome).
-    /// </summary>
     private async Task RunWithCleanupAsync(Func<Task> body)
     {
         Announce($"test  {TestContext.Current.TestMethod?.MethodName}");

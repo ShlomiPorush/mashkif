@@ -358,7 +358,6 @@ public sealed partial class InstallTests(InstallSafetyGate gate)
     private const int LogonInteractive = 2;
     private const int LogonNetwork = 3;
 
-    /// <summary>Runs <paramref name="action"/> impersonating the test user, without a new process or desktop.</summary>
     private static void AsUser(int logonType, string password, Action action)
     {
         Announce($"start LogonUser type {logonType}");
