@@ -28,20 +28,12 @@
 #   still running to the step log and writes them into a .log file next to
 #   the dump. In CI the scratch folder stays when a check fails, so the
 #   workflow can upload the reports, dumps, and installer logs.
-# - Without MASHKIF_AGENT_PHASE every phase runs, in the order of _AGENT_PHASES.
-#   The CI job sets it to run one phase in each workflow step, because GitHub
-#   keeps the step times when the runner is lost and its log is not. The first
-#   phase passes the scratch folder and the time limit on through GITHUB_ENV.
-# - "dotnet test" prints nothing before a test run ends, so the install tests
-#   write each command to install-commands.log, which the step log follows.
 
 _AGENT_DIR="$MASHKIF_ROOT/agent"
 _AGENT_SDK_HINT="install the .NET 10 SDK"
-# Not in Mashkif.Agent.slnx: it changes the machine (see _agent_may_install).
 _AGENT_INSTALL_TESTS="tests/Mashkif.Install.Tests/Mashkif.Install.Tests.csproj"
 _AGENT_PHASES=(prepare msi exe unit_tests upgrade_installers install_tests)
 _AGENT_PASSED_PHASES="passed-phases.txt"
-_AGENT_CSIDL_COMMON_APPDATA=35
 # The unit tests take seconds. The install test limit is longer than one process
 # run (RunTimeout, 10 minutes), so a slow installer fails with its own message first.
 _AGENT_UNIT_TEST_HANG_TIMEOUT=5m
@@ -330,12 +322,13 @@ _agent_phase_upgrade_installers() {
     log "  install tests: not run (GitHub-hosted runner only)"
     return 0
   fi
-  if ! program_data="$(cygpath -u -F "$_AGENT_CSIDL_COMMON_APPDATA")"; then
-    fail "cannot find the %ProgramData% folder; install tests refused"
+  program_data="${ProgramData:-}"
+  if [[ -z "$program_data" ]]; then
+    fail "the ProgramData variable is not set; install tests refused"
     return "$MASHKIF_EXIT_ENV"
   fi
   if sc.exe query Mashkif >/dev/null 2>&1 || reg.exe query 'HKLM\SOFTWARE\Mashkif' >/dev/null 2>&1 ||
-    [[ -e "$program_data/Mashkif" ]]; then
+    [[ -e "$(cygpath -u "$program_data")/Mashkif" ]]; then
     fail "the runner already has a Mashkif service, registry key, or %ProgramData%\Mashkif; install tests refused"
     return "$MASHKIF_EXIT_ENV"
   fi
@@ -374,7 +367,7 @@ _agent_phase_install_tests() {
   mapfile -t diagnostics < <(_agent_test_diagnostics "$scratch" install "$_AGENT_INSTALL_TEST_HANG_TIMEOUT")
   commands="$scratch/install-commands.log"
   : >"$commands"
-  tail -n +1 -s 0.2 -F "$commands" >&2 &
+  tail --pid="$$" -n +1 -s 0.2 -F "$commands" >&2 &
   follower=$!
   _agent_step "install tests" test --project "$_AGENT_INSTALL_TESTS" -c Release --no-build "${diagnostics[@]}" || rc=$?
   sleep 1

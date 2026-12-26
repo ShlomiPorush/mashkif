@@ -47,12 +47,6 @@ public sealed partial class InstallTests
             Path.Combine(TestRoot, "install-commands.log"),
             $"{DateTime.UtcNow.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)} {message}{Environment.NewLine}");
 
-    /// <summary>
-    /// Runs a process and never throws: a file that cannot be started and a
-    /// nonzero exit code are results. After the timeout it kills the whole
-    /// process tree (Burn runs an engine, an elevated companion, and the
-    /// bootstrapper application as separate processes).
-    /// </summary>
     private static RunResult RunToEnd(string file, string[] arguments)
     {
         Process process;
@@ -194,7 +188,6 @@ public sealed partial class InstallTests
         },
         Leftovers: InstallSafetyGate.Leftovers));
 
-    /// <summary>A fresh log folder under MASHKIF_TEST_TMP for one test.</summary>
     private static string LogFolder(string name)
     {
         var folder = Path.Combine(TestRoot, name);
@@ -229,7 +222,6 @@ public sealed partial class InstallTests
     private static long FolderSize(string folder) =>
         new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
 
-    /// <summary>Appends one line to measurements.txt in MASHKIF_TEST_TMP; verify-agent.sh prints it.</summary>
     private static void Record(string line) =>
         File.AppendAllText(Path.Combine(TestRoot, "measurements.txt"), line + Environment.NewLine);
 
