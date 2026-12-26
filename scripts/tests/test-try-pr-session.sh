@@ -278,6 +278,24 @@ t_expect "restore recovers from the interrupted run" 0 "app runs the previous im
 t_check "  app runs the previous image" test "$(app_image)" = "$dev_id"
 t_check "  no session or worktree" no_session
 
+log "try-pr.sh: restore removes only its own worktree"
+g -C "$main" worktree add -q --detach "$scratch/windows-worktree" HEAD
+windows_registration="$main/.git/worktrees/windows-worktree"
+echo 'C:/Users/test/windows-worktree/.git' >"$windows_registration/gitdir"
+t_run "$TRY" start 1
+t_expect "a session starts next to a worktree of a Windows tool" 0 "app runs the pull request image"
+t_run "$TRY" restore
+t_expect "restore ends the session" 0 "session for pull request 1 ended"
+t_check "  its own worktree is no longer registered" test "$(worktree_count)" = 2
+t_check "  the other worktree is still registered" test -d "$windows_registration"
+t_run "$TRY" start 1
+t_expect "a second session starts" 0 "app runs the pull request image"
+rm -rf -- "$(state_get worktree)"
+t_run "$TRY" restore
+t_expect "restore works when its worktree folder was deleted" 0 "session for pull request 1 ended"
+t_check "  its own worktree is no longer registered" test "$(worktree_count)" = 2
+t_check "  the other worktree is still registered" test -d "$windows_registration"
+
 # --- Migrations added by the pull request -----------------------------------
 log "try-pr.sh: restore refuses older code against a newer schema"
 t_run "$TRY" start 5
