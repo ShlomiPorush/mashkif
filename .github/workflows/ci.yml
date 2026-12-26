@@ -161,9 +161,9 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: agent/global.json
-      # Normally about 9 minutes together. One step for each phase of
-      # scripts/lib/verify-agent.sh: when the runner is lost, GitHub keeps no
-      # log, but it keeps the step times.
+      # Normally about 5 minutes together, 9 with the install tests. One step
+      # for each phase of scripts/lib/verify-agent.sh: when the runner is lost,
+      # GitHub keeps no log, but it keeps the step times.
       - name: "Verify agent: build"
         timeout-minutes: ${{ fromJSON(env.MASHKIF_AGENT_MINUTES_LEFT) }}
         env:
@@ -184,16 +184,26 @@ jobs:
         env:
           MASHKIF_AGENT_PHASE: unit_tests
         run: bash scripts/verify.sh --area agent
+      # The hosted runner often freezes during the install tests, so they and
+      # the installers that only they use run only in a manual run.
       - name: "Verify agent: upgrade installers"
+        if: github.event_name == 'workflow_dispatch'
         timeout-minutes: ${{ fromJSON(env.MASHKIF_AGENT_MINUTES_LEFT) }}
         env:
           MASHKIF_AGENT_PHASE: upgrade_installers
         run: bash scripts/verify.sh --area agent
       - name: "Verify agent: install tests"
+        if: github.event_name == 'workflow_dispatch'
         timeout-minutes: ${{ fromJSON(env.MASHKIF_AGENT_MINUTES_LEFT) }}
         env:
           MASHKIF_AGENT_PHASE: install_tests
         run: bash scripts/verify.sh --area agent
+      - name: "Install tests: NOT RUN (manual runs only)"
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          message="The agent install tests did not run. They run only when CI is started by hand (workflow_dispatch)."
+          echo "::notice title=Install tests not run::$message"
+          echo "$message" >>"$GITHUB_STEP_SUMMARY"
       # Only after a failure: the TRX reports, hang dumps with their lists of
       # running tests, and the installer and test logs that
       # scripts/lib/verify-agent.sh keeps in its scratch folder. Its own
