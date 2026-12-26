@@ -26,8 +26,26 @@ public sealed partial class InstallTests
     /// </summary>
     private static bool s_timedOut;
 
+    private static string TestRoot => Environment.GetEnvironmentVariable("MASHKIF_TEST_TMP") ?? Path.GetTempPath();
+
     /// <summary>Whether the current test created the test user.</summary>
     private bool _userCreated;
+
+    private static RunResult TryRun(string file, params string[] arguments)
+    {
+        var command = string.Join(' ', [Path.GetFileName(file), .. arguments.Where(IsSwitchOrExistingFile)]);
+        Announce($"start {command}");
+        var result = RunToEnd(file, arguments);
+        Announce($"end   {command}: {(result.TimedOut ? "timed out" : $"exit code {result.ExitCode}")}");
+        return result;
+    }
+
+    private static bool IsSwitchOrExistingFile(string argument) => argument.StartsWith('/') || File.Exists(argument);
+
+    private static void Announce(string message) =>
+        File.AppendAllText(
+            Path.Combine(TestRoot, "install-commands.log"),
+            $"{DateTime.UtcNow.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)} {message}{Environment.NewLine}");
 
     /// <summary>
     /// Runs a process and never throws: a file that cannot be started and a
@@ -35,7 +53,7 @@ public sealed partial class InstallTests
     /// process tree (Burn runs an engine, an elevated companion, and the
     /// bootstrapper application as separate processes).
     /// </summary>
-    private static RunResult TryRun(string file, params string[] arguments)
+    private static RunResult RunToEnd(string file, string[] arguments)
     {
         Process process;
         try
@@ -123,6 +141,7 @@ public sealed partial class InstallTests
     /// </summary>
     private async Task RunWithCleanupAsync(Func<Task> body)
     {
+        Announce($"test  {TestContext.Current.TestMethod?.MethodName}");
         InstallSafetyGate.AssertClean();
         s_timedOut = false;
         _userCreated = false;
@@ -178,8 +197,7 @@ public sealed partial class InstallTests
     /// <summary>A fresh log folder under MASHKIF_TEST_TMP for one test.</summary>
     private static string LogFolder(string name)
     {
-        var root = Environment.GetEnvironmentVariable("MASHKIF_TEST_TMP") ?? Path.GetTempPath();
-        var folder = Path.Combine(root, name);
+        var folder = Path.Combine(TestRoot, name);
         Directory.CreateDirectory(folder);
         return folder;
     }
@@ -212,11 +230,8 @@ public sealed partial class InstallTests
         new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
 
     /// <summary>Appends one line to measurements.txt in MASHKIF_TEST_TMP; verify-agent.sh prints it.</summary>
-    private static void Record(string line)
-    {
-        var root = Environment.GetEnvironmentVariable("MASHKIF_TEST_TMP") ?? Path.GetTempPath();
-        File.AppendAllText(Path.Combine(root, "measurements.txt"), line + Environment.NewLine);
-    }
+    private static void Record(string line) =>
+        File.AppendAllText(Path.Combine(TestRoot, "measurements.txt"), line + Environment.NewLine);
 
     private static string Megabytes(long bytes) => (bytes / 1024.0 / 1024.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB";
 }
