@@ -19,8 +19,7 @@ export const CURRENT_PROTOCOL_VERSION = 1;
 export const SUPPORTED_PROTOCOL_VERSIONS: readonly number[] = [1];
 
 export type ProtocolNegotiation =
-  | { ok: true; version: number }
-  | { ok: false; error: ProtocolErrorCode };
+  { ok: true; version: number } | { ok: false; error: ProtocolErrorCode };
 
 const VERSION_PATTERN = /^[1-9][0-9]{0,8}$/;
 

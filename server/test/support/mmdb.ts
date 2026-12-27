@@ -8,12 +8,7 @@ import { isIPv4 } from "node:net";
  */
 
 type Value =
-  | string
-  | { uint16: number }
-  | { uint32: number }
-  | { uint64: number }
-  | Value[]
-  | Entry;
+  string | { uint16: number } | { uint32: number } | { uint64: number } | Value[] | Entry;
 type Entry = { [key: string]: Value };
 
 function control(type: number, size: number): number[] {
