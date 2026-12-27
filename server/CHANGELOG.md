@@ -38,7 +38,7 @@ All notable changes to this component are recorded here. The format follows
 
 ### Fixed
 
-- The audit log records an email change only when the address really changed, not when the current address is verified.
+- The audit log no longer records an email change when the current address is only verified.
 - Admin panel: a click on "Forgot your password?" right after the sign-in page appeared could be undone, leaving the admin on the sign-in page.
 
 ### Security

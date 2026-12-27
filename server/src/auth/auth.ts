@@ -190,11 +190,7 @@ export function createAuth(options: AuthOptions) {
         },
         update: {
           before: async (changes, ctx) => {
-            if (!ctx || changes.email === undefined) {
-              return;
-            }
-            const [stored] = await db.select({ email: schema.user.email }).from(schema.user);
-            if (stored !== undefined && stored.email !== changes.email) {
+            if (ctx && changes.email !== undefined) {
               requestsChangingEmail.add(ctx);
             }
           },
