@@ -13,6 +13,8 @@ export const ADMIN_PATHS = {
   settings: "/admin/settings",
 } as const;
 
+export const EMAIL_CHANGE_CALLBACK = `${ADMIN_PATHS.signIn}?email=changed`;
+
 export type AdminPath = (typeof ADMIN_PATHS)[keyof typeof ADMIN_PATHS];
 
 /** Pages of a full admin session, in navigation order; the account page is home. */

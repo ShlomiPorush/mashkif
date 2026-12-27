@@ -518,8 +518,12 @@ describe("email change", () => {
 
   const NEW_EMAIL = "new@example.test";
 
-  async function requestedLink(admin: Browser, newEmail = NEW_EMAIL): Promise<string> {
-    const reply = await admin.post("/api/auth/change-email", { newEmail, callbackURL: "/admin" });
+  async function requestedLink(
+    admin: Browser,
+    newEmail = NEW_EMAIL,
+    callbackURL = "/admin",
+  ): Promise<string> {
+    const reply = await admin.post("/api/auth/change-email", { newEmail, callbackURL });
     expect(reply.status).toBe(200);
     const link = new URL(linkInMail());
     return `${link.pathname}${link.search}`;
@@ -640,6 +644,16 @@ describe("email change", () => {
     await open(admin, link);
     expect(await open(admin, link)).toBe("/admin?error=INVALID_TOKEN");
     expect(await changeEntries()).toHaveLength(1);
+  });
+
+  it("returns to the sign-in page and adds the error code only when the link is refused", async () => {
+    await configureSmtp(database);
+    const admin = await setUpAdmin(harness);
+    await enrollTotp(admin);
+    const page = "/admin/sign-in?email=changed";
+    const link = await requestedLink(admin, NEW_EMAIL, page);
+    expect(await open(new Browser(harness), link)).toBe(page);
+    expect(await open(new Browser(harness), link)).toBe(`${page}&error=INVALID_TOKEN`);
   });
 
   it("verifying the current address is not audited as a change", async () => {

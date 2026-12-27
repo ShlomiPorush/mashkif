@@ -55,7 +55,8 @@
     "backupCode": "Backup code",
     "useBackup": "Use a backup code instead",
     "useTotp": "Use the code from the app instead",
-    "forgotLink": "Forgot your password?"
+    "forgotLink": "Forgot your password?",
+    "emailChanged": "Your email address was changed. You can sign in with your username and password."
   },
   "totp": {
     "heading": "Set up two-step verification",
