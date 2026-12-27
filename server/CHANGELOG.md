@@ -31,10 +31,17 @@ All notable changes to this component are recorded here. The format follows
 - A request whose agent no longer exists gets 401 `token_invalid`, so the agent registers again; only a revoke by the admin gives `agent_revoked`.
 - Trusted proxies: the reverse proxies whose `X-Forwarded-For` is believed, for the agent API and Better Auth.
 
+### Changed
+
+- Better Auth and its passkey plugin 1.7.31. A passkey always asks for a PIN or biometrics, when it is added and at every sign-in. The link that confirms a new email address changes the address and no longer signs in a browser that has no session. A change link created before the update stops working; ask for a new one.
+- Passkeys work from the public URL and from trusted origins that are listed exactly. A wildcard in `BETTER_AUTH_TRUSTED_ORIGINS` no longer covers them.
+
 ### Fixed
 
+- The audit log records an email change only when the address really changed, not when the current address is verified.
 - Admin panel: a click on "Forgot your password?" right after the sign-in page appeared could be undone, leaving the admin on the sign-in page.
 
 ### Security
 
 - The container image no longer contains esbuild 0.18.20 (GHSA-67mh-4wv8-2f99), which drizzle-kit pulled in through `@esbuild-kit/core-utils`; a pnpm override moves it to esbuild 0.25.12. The server never ran it.
+- Better Auth 1.7.31 contains the fix for GHSA-q747-mqgr-4gh7 in the phone number plugin, which Mashkif does not use.
