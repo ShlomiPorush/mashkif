@@ -36,13 +36,7 @@ export const adminApi = {
 
 export type TrustTier = "trusted" | "normal" | "low" | "suspicious" | "blocked";
 export type Infrastructure =
-  | "unknown"
-  | "bezeq"
-  | "hot"
-  | "ibc"
-  | "partner_fiber"
-  | "cellcom_fiber"
-  | "other";
+  "unknown" | "bezeq" | "hot" | "ibc" | "partner_fiber" | "cellcom_fiber" | "other";
 
 export interface AgentSummary {
   id: string;
@@ -116,5 +110,4 @@ export interface AdminSettings {
 
 /** The admin's Better Auth session: none, without TOTP yet (enrollment), or with TOTP (full). */
 export type SessionInfo =
-  | { state: "none" }
-  | { state: "enrollment" | "full"; username: string; email: string };
+  { state: "none" } | { state: "enrollment" | "full"; username: string; email: string };

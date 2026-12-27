@@ -35,6 +35,7 @@ All notable changes to this component are recorded here. The format follows
 
 - Better Auth and its passkey plugin 1.7.31. A passkey must verify the person, for example with a PIN or biometrics, when it is added and at every sign-in. An existing passkey on a device that cannot verify the person, because no PIN or biometrics is set, is refused at sign-in until the device is set up for it. Signing in with the password and a TOTP code keeps working. The link that confirms a new email address changes the address and no longer signs in a browser that has no session. The sign-in page then says that the address was changed, or that the link is invalid, expired, or used already. A change link created before the update stops working; ask for a new one.
 - Passkeys work from the public URL and from trusted origins that are listed exactly. A wildcard in `BETTER_AUTH_TRUSTED_ORIGINS` no longer covers them.
+- `@hono/node-server` 2.1.13 and `nodemailer` 10.6.8, both with security fixes. The server now answers 400 to a request whose `Host` header is malformed or whose path has a percent-encoded dot segment.
 
 ### Fixed
 
