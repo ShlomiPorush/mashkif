@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <ProjectReference Include="tests\Mashkif.Install.Tests\Mashkif.Install.Tests.csproj" />
+  </ItemGroup>
+</Project>
