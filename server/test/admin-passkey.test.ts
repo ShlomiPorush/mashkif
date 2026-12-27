@@ -14,11 +14,6 @@ import { SoftwareAuthenticator } from "./support/webauthn.js";
 const RP_ID = new URL(ORIGIN).hostname;
 const OTHER_ORIGIN = `https://other.${RP_ID}`;
 
-interface CeremonyOptions {
-  userVerified?: boolean;
-  origin?: string;
-}
-
 let database: TestDatabase;
 let harness: Harness;
 let admin: Browser;
@@ -41,14 +36,14 @@ beforeEach(async () => {
 async function register(
   browser: Browser,
   authenticator: SoftwareAuthenticator,
-  { userVerified = true, origin = ORIGIN }: CeremonyOptions = {},
+  { userVerified = true }: { userVerified?: boolean } = {},
 ) {
   const options = await browser.get("/api/auth/passkey/generate-register-options");
   expect(options.status).toBe(200);
   return browser.post("/api/auth/passkey/verify-registration", {
     name: "Test key",
     response: authenticator.register({
-      origin,
+      origin: ORIGIN,
       rpId: RP_ID,
       challenge: String(options.body.challenge),
       userVerified,
@@ -59,7 +54,7 @@ async function register(
 async function authenticate(
   browser: Browser,
   authenticator: SoftwareAuthenticator,
-  { userVerified = true, origin = ORIGIN }: CeremonyOptions = {},
+  { userVerified = true, origin = ORIGIN }: { userVerified?: boolean; origin?: string } = {},
 ) {
   const options = await browser.get("/api/auth/passkey/generate-authenticate-options");
   expect(options.status).toBe(200);
@@ -139,7 +134,7 @@ describe("passkeys", () => {
     expect(await browser.sessionState()).toBe("full");
   });
 
-  it("work from another origin only once it is trusted", async () => {
+  it("accept a response signed for another origin only once it is trusted", async () => {
     const authenticator = new SoftwareAuthenticator();
     expect((await register(admin, authenticator)).status).toBe(200);
     const fromOther = { origin: OTHER_ORIGIN };

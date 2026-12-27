@@ -632,7 +632,7 @@ describe("email change", () => {
     expect(await changeEntries()).toEqual([]);
   });
 
-  it("refuses a link that was opened before", async () => {
+  it("refuses a link opened again while the new address is in use", async () => {
     await configureSmtp(database);
     const admin = await setUpAdmin(harness);
     await enrollTotp(admin);
