@@ -4,6 +4,7 @@ import { authClient } from "../auth-client";
 import { BackupCodes, Button, Field, Notice } from "../components";
 import { authErrorKey, ERROR_KEYS, type ErrorKey } from "../errors";
 import { useDateFormat, Value } from "../manage";
+import { EMAIL_CHANGE_CALLBACK } from "../router";
 
 interface Passkey {
   id: string;
@@ -136,7 +137,10 @@ function EmailSection({ email }: { email: string }) {
     setBusy(true);
     setError(undefined);
     try {
-      const { error: failure } = await authClient.changeEmail({ newEmail, callbackURL: "/admin" });
+      const { error: failure } = await authClient.changeEmail({
+        newEmail,
+        callbackURL: EMAIL_CHANGE_CALLBACK,
+      });
       if (failure) {
         setError(authErrorKey(failure));
         return;

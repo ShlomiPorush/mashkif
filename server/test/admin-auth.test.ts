@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { createEmailVerificationToken } from "better-auth/api";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDatabase, type TestDatabase, truncateAll } from "./support/database.js";
 import {
@@ -513,5 +514,160 @@ describe("email change", () => {
     expect(await actions()).toEqual(
       expect.arrayContaining(["email_change.requested", "email.changed"]),
     );
+  });
+
+  const NEW_EMAIL = "new@example.test";
+
+  async function requestedLink(
+    admin: Browser,
+    newEmail = NEW_EMAIL,
+    callbackURL = "/admin",
+  ): Promise<string> {
+    const reply = await admin.post("/api/auth/change-email", { newEmail, callbackURL });
+    expect(reply.status).toBe(200);
+    const link = new URL(linkInMail());
+    return `${link.pathname}${link.search}`;
+  }
+
+  async function open(browser: Browser, link: string): Promise<string | null> {
+    const response = await harness.app.request(`${ORIGIN}${link}`, {
+      headers: {
+        "x-forwarded-for": browser.address,
+        cookie: [...browser.cookies].map(([name, value]) => `${name}=${value}`).join("; "),
+      },
+    });
+    expect(response.status).toBe(302);
+    return response.headers.get("location");
+  }
+
+  const linkWith = (token: string) =>
+    `/api/auth/verify-email?token=${token}&callbackURL=${encodeURIComponent("/admin")}`;
+
+  const storedUser = async () => {
+    const [row] = await database.sql`select id, email, email_verified from auth_user`;
+    return row as { id: string; email: string; email_verified: boolean };
+  };
+
+  const changeEntries = async () =>
+    (await database.sql`select actor from audit_log where action = 'email.changed'`).map((row) =>
+      String(row.actor),
+    );
+
+  it.each([false, true])(
+    "is audited once with the admin as actor when the old address has verified = %s",
+    async (verified) => {
+      await configureSmtp(database);
+      const admin = await setUpAdmin(harness);
+      await enrollTotp(admin);
+      await database.sql`update auth_user set email_verified = ${verified}`;
+      const link = await requestedLink(admin);
+      expect(await changeEntries()).toEqual([]);
+      expect(await open(admin, link)).toBe("/admin");
+      expect(await storedUser()).toMatchObject({ email: NEW_EMAIL, email_verified: verified });
+      expect(await changeEntries()).toEqual([USERNAME.toLowerCase()]);
+      expect(await admin.sessionState()).toBe("full");
+    },
+  );
+
+  it("audits every change of a series", async () => {
+    await configureSmtp(database);
+    const admin = await setUpAdmin(harness);
+    await enrollTotp(admin);
+    for (const email of [NEW_EMAIL, "third@example.test", EMAIL]) {
+      await open(admin, await requestedLink(admin, email));
+      expect((await storedUser()).email).toBe(email);
+    }
+    expect(await changeEntries()).toHaveLength(3);
+  });
+
+  it("opened without a session, changes the address and signs nobody in", async () => {
+    await configureSmtp(database);
+    const admin = await setUpAdmin(harness);
+    await enrollTotp(admin);
+    const link = await requestedLink(admin);
+    const visitor = new Browser(harness);
+    const reply = await visitor.get(link);
+    expect(reply.status).toBe(302);
+    expect(reply.setCookies).toEqual([]);
+    expect(await visitor.sessionState()).toBe("none");
+    expect((await storedUser()).email).toBe(NEW_EMAIL);
+    expect(await changeEntries()).toEqual([USERNAME.toLowerCase()]);
+    expect(await database.sql`select 1 from auth_session`).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      name: "expired",
+      error: "TOKEN_EXPIRED",
+      token: (secret: string, userId: string) =>
+        createEmailVerificationToken(secret, EMAIL, NEW_EMAIL, -60, {
+          requestType: "change-email-verification",
+          userId,
+        }),
+    },
+    {
+      name: "signed with another secret",
+      error: "INVALID_TOKEN",
+      token: (_secret: string, userId: string) =>
+        createEmailVerificationToken(
+          randomBytes(32).toString("base64"),
+          EMAIL,
+          NEW_EMAIL,
+          undefined,
+          { requestType: "change-email-verification", userId },
+        ),
+    },
+    {
+      name: "without a user ID, as Better Auth 1.7.12 wrote it",
+      error: "INVALID_TOKEN",
+      token: (secret: string) =>
+        createEmailVerificationToken(secret, EMAIL, NEW_EMAIL, undefined, {
+          requestType: "change-email-verification",
+        }),
+    },
+  ])("refuses a link that is $name", async ({ error, token }) => {
+    const admin = await setUpAdmin(harness);
+    await enrollTotp(admin);
+    const link = linkWith(await token(harness.secret, (await storedUser()).id));
+    for (const browser of [new Browser(harness), admin]) {
+      expect(await open(browser, link)).toBe(`/admin?error=${error}`);
+    }
+    expect((await storedUser()).email).toBe(EMAIL);
+    expect(await changeEntries()).toEqual([]);
+  });
+
+  it("refuses a link opened again while the new address is in use", async () => {
+    await configureSmtp(database);
+    const admin = await setUpAdmin(harness);
+    await enrollTotp(admin);
+    const link = await requestedLink(admin);
+    await open(admin, link);
+    expect(await open(admin, link)).toBe("/admin?error=INVALID_TOKEN");
+    expect(await changeEntries()).toHaveLength(1);
+  });
+
+  it("returns to the sign-in page and adds the error code only when the link is refused", async () => {
+    await configureSmtp(database);
+    const admin = await setUpAdmin(harness);
+    await enrollTotp(admin);
+    const page = "/admin/sign-in?email=changed";
+    const link = await requestedLink(admin, NEW_EMAIL, page);
+    expect(await open(new Browser(harness), link)).toBe(page);
+    expect(await open(new Browser(harness), link)).toBe(`${page}&error=INVALID_TOKEN`);
+  });
+
+  it("verifying the current address is not audited as a change", async () => {
+    await configureSmtp(database);
+    const admin = await setUpAdmin(harness);
+    await enrollTotp(admin);
+    const request = await admin.post("/api/auth/send-verification-email", {
+      email: EMAIL,
+      callbackURL: "/admin",
+    });
+    expect(request.status).toBe(200);
+    const link = new URL(linkInMail());
+    expect(await open(admin, `${link.pathname}${link.search}`)).toBe("/admin");
+    expect(await storedUser()).toMatchObject({ email: EMAIL, email_verified: true });
+    expect(await changeEntries()).toEqual([]);
   });
 });

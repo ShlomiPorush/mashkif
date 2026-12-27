@@ -397,6 +397,81 @@ describe("sign-in", () => {
   });
 });
 
+describe("email change link", () => {
+  const LINK = "/admin/sign-in?email=changed";
+  const languages = [
+    ["en", en],
+    ["he", he],
+  ] as const;
+
+  async function openLink(url: string, session: unknown, language: "en" | "he" = "en") {
+    window.history.replaceState(null, "", url);
+    serve(boot(false, session));
+    renderAdmin(createI18n(language));
+    await screen.findByRole("heading", { level: 1 });
+  }
+
+  function expectNoMessage() {
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  }
+
+  it.each(languages)(
+    "without a session, says in %s that the address changed",
+    async (name, text) => {
+      await openLink(LINK, null, name);
+      expect(screen.getByRole("status").textContent).toBe(text.signIn.emailChanged);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByLabelText(text.signIn.username)).toBeTruthy();
+    },
+  );
+
+  it.each(
+    languages.flatMap(([name, text]) =>
+      ["TOKEN_EXPIRED", "INVALID_TOKEN", "USER_NOT_FOUND"].map(
+        (code) => [name, code, text] as const,
+      ),
+    ),
+  )(
+    "without a session, says in %s that a link refused with %s is invalid",
+    async (name, code, text) => {
+      await openLink(`${LINK}&error=${code}`, null, name);
+      expect(screen.getByRole("alert").textContent).toBe(text.errors.resetLinkInvalid);
+      expect(screen.queryByText(text.signIn.emailChanged)).toBeNull();
+    },
+  );
+
+  it("without a session, a refused link sent before the update is reported too", async () => {
+    await openLink("/admin?error=INVALID_TOKEN", null);
+    expect(screen.getByRole("alert").textContent).toBe(en.errors.resetLinkInvalid);
+    await waitFor(() => expect(window.location.pathname).toBe("/admin/sign-in"));
+    expect(screen.getByRole("alert").textContent).toBe(en.errors.resetLinkInvalid);
+  });
+
+  it.each([
+    "/admin/sign-in",
+    "/admin?error=SOMETHING_ELSE",
+    "/admin/sign-in?email=",
+    "/admin/sign-in?email=other",
+    `${LINK}&error=`,
+    `${LINK}&error=SOMETHING_ELSE`,
+  ])("without a session, %s shows no message", async (url) => {
+    await openLink(url, null);
+    expect(screen.getByRole("heading", { level: 1, name: en.signIn.heading })).toBeTruthy();
+    expectNoMessage();
+  });
+
+  it.each([LINK, `${LINK}&error=INVALID_TOKEN`])(
+    "with a session, %s opens the account page without a message",
+    async (url) => {
+      await openLink(url, FULL);
+      expect(await screen.findByText("admin@example.test")).toBeTruthy();
+      await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/admin"));
+      expectNoMessage();
+    },
+  );
+});
+
 describe("setup", () => {
   async function fill(language: typeof en) {
     await screen.findByRole("heading", { level: 1, name: language.setup.heading });
@@ -612,7 +687,7 @@ describe("account page", () => {
     expect(await screen.findByText(en.account.emailSent)).toBeTruthy();
     expect(calls.find((call) => call.path === "/api/auth/change-email")?.body).toEqual({
       newEmail: "new@example.test",
-      callbackURL: "/admin",
+      callbackURL: "/admin/sign-in?email=changed",
     });
   });
 

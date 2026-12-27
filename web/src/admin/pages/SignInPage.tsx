@@ -5,11 +5,25 @@ import { AuthPanel, Button, Field, Notice } from "../components";
 import { authErrorKey, ERROR_KEYS, type ErrorKey } from "../errors";
 import { ADMIN_PATHS, navigate, rememberPassword } from "../router";
 
+const REFUSED_LINK_CODES = ["TOKEN_EXPIRED", "INVALID_TOKEN", "USER_NOT_FOUND"];
+
+function emailChangeFromLink(): "changed" | "refused" | undefined {
+  const query = new URLSearchParams(window.location.search);
+  const error = query.get("error");
+  if (error !== null) {
+    return REFUSED_LINK_CODES.includes(error) ? "refused" : undefined;
+  }
+  return query.get("email") === "changed" ? "changed" : undefined;
+}
+
 /** Password, then a TOTP code or a backup code; or a passkey. */
 export function SignInPage({ onDone }: { onDone: () => Promise<void> }) {
   const { t } = useTranslation();
   const [step, setStep] = useState<"password" | "totp" | "backup">("password");
-  const [error, setError] = useState<ErrorKey>();
+  const [emailChange] = useState(emailChangeFromLink);
+  const [error, setError] = useState<ErrorKey | undefined>(
+    emailChange === "refused" ? ERROR_KEYS.resetLinkInvalid : undefined,
+  );
   const [busy, setBusy] = useState(false);
   const passwordRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
@@ -176,7 +190,9 @@ export function SignInPage({ onDone }: { onDone: () => Promise<void> }) {
           autoComplete="current-password"
           required
         />
-        <Notice error={error} />
+        <Notice error={error}>
+          {emailChange === "changed" ? t("signIn.emailChanged") : undefined}
+        </Notice>
         <Button busy={busy}>{t("signIn.submit")}</Button>
       </form>
       <div className="divider">

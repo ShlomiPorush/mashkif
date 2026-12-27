@@ -153,6 +153,8 @@ export function createAuth(options: AuthOptions) {
     });
   });
 
+  const requestsChangingEmail = new WeakSet<object>();
+
   return betterAuth({
     appName: "Mashkif",
     secret: options.secret,
@@ -186,6 +188,18 @@ export function createAuth(options: AuthOptions) {
             return (row?.n ?? 0) === 0 ? undefined : false;
           },
         },
+        update: {
+          before: async (changes, ctx) => {
+            if (ctx && changes.email !== undefined) {
+              requestsChangingEmail.add(ctx);
+            }
+          },
+          after: async (user, ctx) => {
+            if (ctx && requestsChangingEmail.delete(ctx)) {
+              await writeAudit(db, { actor: actorOf(user as AdminUser), action: "email.changed" });
+            }
+          },
+        },
       },
     },
     emailAndPassword: {
@@ -200,9 +214,6 @@ export function createAuth(options: AuthOptions) {
     emailVerification: {
       sendVerificationEmail: async ({ user, url }) => {
         await deliver(mailer, verifyEmailMessage(user.email, url), "email change");
-      },
-      afterEmailVerification: async (user) => {
-        await writeAudit(db, { actor: actorOf(user as AdminUser), action: "email.changed" });
       },
     },
     user: { changeEmail: { enabled: true } },
