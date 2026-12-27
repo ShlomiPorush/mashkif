@@ -8,6 +8,8 @@
     <!-- The source-generated P/Invoke stub of LibraryImport (DisconnectNamedPipe in PipeServer) needs it. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <!-- Without it, the SDK adds the build machine's own identifier to the lock file (Dependabot runs on Linux). -->
+    <PublishRuntimeIdentifier>win-x64</PublishRuntimeIdentifier>
     <!-- Published by the installer as one self-contained file. -->
     <PublishSingleFile>true</PublishSingleFile>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
