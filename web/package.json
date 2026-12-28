@@ -17,7 +17,7 @@
     "@better-auth/passkey": "1.7.31",
     "@fontsource-variable/rubik": "^5.3.1",
     "better-auth": "1.7.31",
-    "i18next": "^26.5.12",
+    "i18next": "^27.2.16",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
